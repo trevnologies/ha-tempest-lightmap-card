@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+### Fixed
+- In the iOS companion app, the Weather view still jumped while scrolling, now to the wind or humidity panels when they updated. Changed panels are now updated in place (only the values that changed are written) instead of being rebuilt, and nothing inside the card can be used as a scroll anchor (`overflow-anchor: none`).
+
 ## 1.2.0
 
 ### Changed
