@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.1.1';
+const TLC_VERSION = '1.2.0';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -158,6 +158,13 @@ const TLC_CSS = `
 @container (max-width:520px){.qs{grid-template-columns:repeat(2,minmax(0,1fr))}.big{font-size:44px}.now ha-icon{--mdc-icon-size:52px}.wm{font-size:32px}}
 .leg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11px;color:var(--fg2);margin-top:6px}
 .leg i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:0}
+.hs{overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.hs::-webkit-scrollbar{display:none}
+.hi{position:relative}.hi svg{display:block}
+.pw{display:contents}
+.sp{position:absolute;top:0;width:1px;height:1px;pointer-events:none}.sp.a{left:0;scroll-snap-align:start}.sp.b{right:0;scroll-snap-align:end}
+.pg{display:none;justify-content:center;gap:6px;margin-top:6px}.pg i{width:6px;height:6px;border-radius:50%;background:var(--off)}.pg i.on{background:var(--fg2)}
+@container (max-width:520px){.hs.m .hi{width:190%}.hs.m+.pg{display:flex}}
 .d10{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:2px;text-align:center;font-size:11px;color:var(--fg2)}
 .d10 ha-icon{--mdc-icon-size:20px;display:block;margin:5px auto}
 .d10 .hi{font-size:13px;color:var(--fg)}
@@ -244,6 +251,10 @@ class TempestLightmapCard extends HTMLElement {
       this.shadowRoot.innerHTML = `<style>${TLC_CSS}</style><div class="w"><div class="g" id="g"></div></div>`;
       // Tapping anything tagged with an entity opens HA's more-info dialog for
       // it; the innermost tagged element wins (e.g. gust inside the wind scale).
+      this.shadowRoot.addEventListener('scroll', ev => {
+        const t = ev.target;
+        if (t.classList && t.classList.contains('hs')) { this._hsx = t.scrollLeft; this._pager(t); }
+      }, true);
       this.shadowRoot.addEventListener('click', ev => {
         const el = ev.composedPath().find(n => n.dataset && n.dataset.mi);
         if (el) this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId: el.dataset.mi }, bubbles: true, composed: true }));
@@ -332,6 +343,7 @@ class TempestLightmapCard extends HTMLElement {
     const g = this.shadowRoot.getElementById('g');
     if (!this._e || !this._e.weather || !this._st('weather')) {
       g.innerHTML = `<div class="p s12 nd">No Tempest weather entity found. Install the Tempest integration, or set <code>weather:</code> in the card config.</div>`;
+      this._keys = null;
       return;
     }
     const has = keys => keys.every(k => this._e[k] && this._st(k));
@@ -341,13 +353,37 @@ class TempestLightmapCard extends HTMLElement {
       conditions: it => this._status(it), temperature_chart: () => this._tempChart(), wind_chart: () => this._windChart(),
       pressure_chart: () => this._pressChart(), rain_chart: () => this._rainChart(), temperature_bar: () => this._footer()
     };
+    const hs0 = g.querySelector('.hs');
+    if (hs0) this._hsx = hs0.scrollLeft;
     try {
-      g.innerHTML = tlcLayout(this._cfg).filter(p => !p.hidden && has(p.needs)).map(p => {
+      const parts = tlcLayout(this._cfg).filter(p => !p.hidden && has(p.needs)).map(p => {
         const items = p.items.filter(i => !i.hidden && has(i.needs)).map(i => i.id);
-        return p.items.length && !items.length ? '' : R[p.id](items);
-      }).join('');
+        return [p.id, p.items.length && !items.length ? '' : R[p.id](items)];
+      });
+      // Each panel sits in its own display:contents wrapper. When the set of
+      // panels is unchanged, only panels whose markup changed are replaced;
+      // the rest of the card's DOM is left alone, so a sensor update doesn't
+      // rebuild everything (which made iOS jump back to the top while scrolling).
+      const keys = parts.map(x => x[0]).join('|');
+      if (keys !== this._keys || g.children.length !== parts.length) {
+        g.innerHTML = parts.map(([k, h]) => `<div class="pw" data-p="${k}">${h}</div>`).join('');
+        this._keys = keys;
+      } else {
+        parts.forEach(([, h], i) => { if (this._html[i] !== h) g.children[i].innerHTML = h; });
+      }
+      this._html = parts.map(x => x[1]);
     }
-    catch (err) { g.innerHTML = `<div class="p s12 nd">Tempest card error: ${tlcEsc(err.message)}</div>`; }
+    catch (err) { g.innerHTML = `<div class="p s12 nd">Tempest card error: ${tlcEsc(err.message)}</div>`; this._keys = null; }
+    const hs = g.querySelector('.hs.m');
+    if (hs && this._hsx) { hs.scrollLeft = this._hsx; this._pager(hs); }
+  }
+  // Marks the pager dot for the half of the hourly chart in view.
+  _pager(hs) {
+    const pg = hs.nextElementSibling;
+    if (!pg || !pg.classList.contains('pg')) return;
+    const second = hs.scrollLeft > (hs.scrollWidth - hs.clientWidth) / 2;
+    pg.children[0].classList.toggle('on', !second);
+    pg.children[1].classList.toggle('on', second);
   }
 
   _time(d, opt) { return d.toLocaleTimeString([], opt || { hour: 'numeric', minute: '2-digit' }); }
@@ -399,7 +435,10 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
         }
         s += `<text x="${x(i)}" y="${lblY}" text-anchor="middle" style="font-size:11px;fill:var(--secondary-text-color)">${i === 0 ? 'now' : this._hr(new Date(f.datetime))}</text>`;
       });
-      body = `<svg viewBox="0 0 ${W} ${vbH}" width="100%">${s}</svg><div class="leg"><span><i style="background:#EF9F27"></i>sun</span><span><i style="background:#7F77DD"></i>clear night</span><span><i style="background:#9A9890"></i>cloud</span><span><i style="background:#378ADD"></i>rain</span><span><i style="background:#E24B4A"></i>storm</span><span>${maxP ? 'bars = rain chance' : 'no rain expected'}</span></div>`;
+      // On narrow cards the chart is drawn wider than the card (see .hs.m in the
+      // CSS) so about six hours show at a time; swipe snaps to the two halves.
+      const m = n > 6;
+      body = `<div class="hs${m ? ' m' : ''}"><div class="hi"><svg viewBox="0 0 ${W} ${vbH}" width="100%">${s}</svg>${m ? '<i class="sp a"></i><i class="sp b"></i>' : ''}</div></div>${m ? '<div class="pg"><i class="on"></i><i></i></div>' : ''}<div class="leg"><span><i style="background:#EF9F27"></i>sun</span><span><i style="background:#7F77DD"></i>clear night</span><span><i style="background:#9A9890"></i>cloud</span><span><i style="background:#378ADD"></i>rain</span><span><i style="background:#E24B4A"></i>storm</span><span>${maxP ? 'bars = rain chance' : 'no rain expected'}</span></div>`;
     }
     return `<div class="p s8"${this._mi('weather')}><div class="h"><b>Next 12 hours</b><span>forecast</span></div>${body}</div>`;
   }

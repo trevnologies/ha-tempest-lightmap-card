@@ -16,6 +16,8 @@ charts, 30 days of daily rainfall and a temperature bar.
   unit; rain follows your Home Assistant unit system (inches or millimetres).
 - **Tap anything for details.** Every value opens Home Assistant's standard
   entity dialog with its history, attributes and settings.
+- **Phone-friendly forecast.** On a narrow card the *Next 12 hours* panel shows
+  six hours at a time; swipe left or right for the rest.
 - **Single dependency-free JavaScript module.** No other custom cards,
   card-mod or build step.
 
