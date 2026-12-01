@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.2.0';
+const TLC_VERSION = '1.2.1';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -122,8 +122,27 @@ const TLC_COND = {
 };
 const TLC_MOON = [['new_moon', 'mdi:moon-new', 'new'], ['waxing_crescent', 'mdi:moon-waxing-crescent', ''], ['first_quarter', 'mdi:moon-first-quarter', 'quarter'], ['waxing_gibbous', 'mdi:moon-waxing-gibbous', ''], ['full_moon', 'mdi:moon-full', 'full'], ['waning_gibbous', 'mdi:moon-waning-gibbous', ''], ['last_quarter', 'mdi:moon-last-quarter', 'quarter'], ['waning_crescent', 'mdi:moon-waning-crescent', '']];
 
+// Updates the children of `cur` in place to match `next` (a parsed fragment).
+// Nodes at the same position with the same type keep their identity: only
+// changed attributes and text are written. A node is replaced only where the
+// structure differs. Keeping the nodes stops iOS from re-anchoring the scroll
+// position to a freshly inserted panel.
+const tlcMorph = (cur, next) => {
+  const want = [...next.childNodes];
+  want.forEach((x, i) => {
+    const o = cur.childNodes[i];
+    if (!o) { cur.appendChild(document.importNode(x, true)); return; }
+    if (o.nodeType !== x.nodeType || o.nodeName !== x.nodeName) { cur.replaceChild(document.importNode(x, true), o); return; }
+    if (o.nodeType !== 1) { if (o.nodeValue !== x.nodeValue) o.nodeValue = x.nodeValue; return; }
+    [...o.attributes].forEach(a => { if (!x.hasAttribute(a.name)) o.removeAttribute(a.name); });
+    [...x.attributes].forEach(a => { if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value); });
+    tlcMorph(o, x);
+  });
+  while (cur.childNodes.length > want.length) cur.removeChild(cur.lastChild);
+};
+
 const TLC_CSS = `
-:host{display:block;--off:color-mix(in srgb,var(--primary-text-color) 11%,transparent);--plum:#4B2A5E;--wm:#5B3570;--card:var(--ha-card-background,var(--card-background-color,#fff));--fg:var(--primary-text-color);--fg2:var(--secondary-text-color);--line:var(--divider-color,rgba(0,0,0,.12))}
+:host{display:block;overflow-anchor:none;--off:color-mix(in srgb,var(--primary-text-color) 11%,transparent);--plum:#4B2A5E;--wm:#5B3570;--card:var(--ha-card-background,var(--card-background-color,#fff));--fg:var(--primary-text-color);--fg2:var(--secondary-text-color);--line:var(--divider-color,rgba(0,0,0,.12))}
 :host([dark]){--wm:#CDB0E0}
 .w{container-type:inline-size}
 .g{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-flow:row dense;gap:12px;padding:12px;max-width:1500px;margin:0 auto;box-sizing:border-box}
@@ -362,14 +381,19 @@ class TempestLightmapCard extends HTMLElement {
       });
       // Each panel sits in its own display:contents wrapper. When the set of
       // panels is unchanged, only panels whose markup changed are replaced;
-      // the rest of the card's DOM is left alone, so a sensor update doesn't
-      // rebuild everything (which made iOS jump back to the top while scrolling).
+      // the rest of the card's DOM is left alone. Changed panels are updated in
+      // place (tlcMorph) rather than rebuilt, so iOS has no new node to jump to.
       const keys = parts.map(x => x[0]).join('|');
       if (keys !== this._keys || g.children.length !== parts.length) {
         g.innerHTML = parts.map(([k, h]) => `<div class="pw" data-p="${k}">${h}</div>`).join('');
         this._keys = keys;
       } else {
-        parts.forEach(([, h], i) => { if (this._html[i] !== h) g.children[i].innerHTML = h; });
+        parts.forEach(([, h], i) => {
+          if (this._html[i] === h) return;
+          const t = document.createElement('template');
+          t.innerHTML = h;
+          tlcMorph(g.children[i], t.content);
+        });
       }
       this._html = parts.map(x => x[1]);
     }
