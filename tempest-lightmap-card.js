@@ -161,6 +161,7 @@ const TLC_CSS = `
 .hs{overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .hs::-webkit-scrollbar{display:none}
 .hi{position:relative}.hi svg{display:block}
+.pw{display:contents}
 .sp{position:absolute;top:0;width:1px;height:1px;pointer-events:none}.sp.a{left:0;scroll-snap-align:start}.sp.b{right:0;scroll-snap-align:end}
 .pg{display:none;justify-content:center;gap:6px;margin-top:6px}.pg i{width:6px;height:6px;border-radius:50%;background:var(--off)}.pg i.on{background:var(--fg2)}
 @container (max-width:520px){.hs.m .hi{width:190%}.hs.m+.pg{display:flex}}
@@ -342,6 +343,7 @@ class TempestLightmapCard extends HTMLElement {
     const g = this.shadowRoot.getElementById('g');
     if (!this._e || !this._e.weather || !this._st('weather')) {
       g.innerHTML = `<div class="p s12 nd">No Tempest weather entity found. Install the Tempest integration, or set <code>weather:</code> in the card config.</div>`;
+      this._keys = null;
       return;
     }
     const has = keys => keys.every(k => this._e[k] && this._st(k));
@@ -354,12 +356,24 @@ class TempestLightmapCard extends HTMLElement {
     const hs0 = g.querySelector('.hs');
     if (hs0) this._hsx = hs0.scrollLeft;
     try {
-      g.innerHTML = tlcLayout(this._cfg).filter(p => !p.hidden && has(p.needs)).map(p => {
+      const parts = tlcLayout(this._cfg).filter(p => !p.hidden && has(p.needs)).map(p => {
         const items = p.items.filter(i => !i.hidden && has(i.needs)).map(i => i.id);
-        return p.items.length && !items.length ? '' : R[p.id](items);
-      }).join('');
+        return [p.id, p.items.length && !items.length ? '' : R[p.id](items)];
+      });
+      // Each panel sits in its own display:contents wrapper. When the set of
+      // panels is unchanged, only panels whose markup changed are replaced;
+      // the rest of the card's DOM is left alone, so a sensor update doesn't
+      // rebuild everything (which made iOS jump back to the top while scrolling).
+      const keys = parts.map(x => x[0]).join('|');
+      if (keys !== this._keys || g.children.length !== parts.length) {
+        g.innerHTML = parts.map(([k, h]) => `<div class="pw" data-p="${k}">${h}</div>`).join('');
+        this._keys = keys;
+      } else {
+        parts.forEach(([, h], i) => { if (this._html[i] !== h) g.children[i].innerHTML = h; });
+      }
+      this._html = parts.map(x => x[1]);
     }
-    catch (err) { g.innerHTML = `<div class="p s12 nd">Tempest card error: ${tlcEsc(err.message)}</div>`; }
+    catch (err) { g.innerHTML = `<div class="p s12 nd">Tempest card error: ${tlcEsc(err.message)}</div>`; this._keys = null; }
     const hs = g.querySelector('.hs.m');
     if (hs && this._hsx) { hs.scrollLeft = this._hsx; this._pager(hs); }
   }
