@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+### Changed
+- *Next 12 hours* on a phone: when the card is 520 px wide or narrower, the chart shows about six hours at a time at a readable size. Swipe left or right for the rest; it snaps to the first or second half, and two dots show which half is in view. Wider cards are unchanged.
+- The swipe position is kept when the card refreshes, so it doesn't jump back to the start as new readings arrive.
+
 ## 1.1.1
 
 ### Fixed
