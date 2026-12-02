@@ -4,6 +4,10 @@
 
 ### Added
 - History for fast-updating wind sensors: tapping wind speed or wind direction, and the wind line in *Wind and gust · 24h*, use a recorded `<entity>_average` sensor when one exists, so they still show history when the live sensors are left out of the recorder. The card keeps showing the live values. A new `history:` option (`wind`, `dir`) sets the history entity explicitly.
+- Hover tooltips on the four charts: with a mouse, hovering shows a guide line and the time and value of each line (15-minute buckets) or the date and total of a rain bar. Tapping still opens the entity dialog.
+
+### Fixed
+- The wind line in *Wind and gust · 24h* drew flat when the live wind sensor was excluded from the recorder; it now uses the recorded average sensor (see above).
 
 ## 1.2.1
 

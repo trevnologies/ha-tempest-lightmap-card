@@ -83,6 +83,13 @@ The Marketplace registers the dashboard resource for you.
 The card is designed for a **Panel** view. In a Sections view it takes the
 full width.
 
+## Chart tooltips
+
+With a mouse, hover over any of the 24-hour charts or the daily rain chart
+to see the time and value under the pointer. The 24-hour charts are drawn in
+15-minute buckets (the average, or the highest gust), so the tooltip shows
+that bucket's value.
+
 ## Tapping the card
 
 Tapping a value opens the same entity dialog you get from the integration's
