@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.3
+
+### Changed
+- *Daily rain · 30 days* uses Tempest's final daily totals for past days. Tempest corrects each day's rain after midnight (Rain Check), and the *Rain Accumulation (Yesterday)* sensor carries that corrected value, while *Rain Accumulation (Today)* is the raw running total. Past days now come from the yesterday sensor's statistics, and yesterday's bar from its live value once it rolls over, so they match the Tempest app. Today still uses the live running total. *Days since rain* follows the same totals.
+
+### Added
+- `rain_yesterday` entity (auto-detected from the Tempest integration, or set under `entities:`). Without it, past days use the rain-today sensor as before.
+
 ## 1.3.2
 
 ### Fixed
