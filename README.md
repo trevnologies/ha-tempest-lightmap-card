@@ -132,6 +132,7 @@ reference. Anything left at its default is not written to the config.
 |--------|-------------|---------|
 | `title` | Text on the side tab | `Weather station` |
 | `weather` | Tempest weather entity | Auto-detected |
+| `direction_lean` | Colour of the second bar on the wind direction dial, lit when the wind is between two points (e.g. NNW lights N plus NW): `faded` (faded orange), `grey` (warm grey) or `amber` (dark amber) | `faded` |
 
 ### Layout
 

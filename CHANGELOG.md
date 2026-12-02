@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1
+
+### Changed
+- *Wind and gust* scale: gust is now red, matching the *Wind and gust · 24h* chart (it was light yellow, hard to tell from wind).
+- Wind direction dial: the second bar, lit when the wind is between two points, is now faded orange instead of light yellow, so the main direction stands out.
+
+### Added
+- `direction_lean` option (also in the visual editor) to pick that second bar's colour: `faded` (default), `grey` or `amber`.
+
 ## 1.3.0
 
 ### Added

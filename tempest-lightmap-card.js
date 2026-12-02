@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.3.0';
+const TLC_VERSION = '1.3.1';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -105,6 +105,8 @@ const tlcGraduated = r => {
 };
 
 const TLC_PRESS_DEC = { inHg: 2, hPa: 0, mbar: 0, kPa: 1, cbar: 1, mmHg: 0, psi: 2, Pa: 0 };
+// Colour of the second bar on the wind direction dial (the point the wind leans toward).
+const TLC_LEAN = { faded: ['#EF9F27', 0.35], grey: ['#8A7F70', 1], amber: ['#9C5F12', 1] };
 const tlcEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const tlcFindWeather = hass => {
   const hit = Object.values((hass && hass.entities) || {}).find(r => r.platform === 'tempest' && r.entity_id.startsWith('weather.') && hass.states[r.entity_id]);
@@ -525,10 +527,11 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     const prim = d == null ? -1 : Math.round(d / 45) % 8;
     const diff = d == null ? 0 : ((d - prim * 45) + 540) % 360 - 180;
     const sec = d == null || Math.abs(diff) < 11.25 ? -1 : (prim + (diff > 0 ? 1 : 7)) % 8;
+    const lean = TLC_LEAN[this._cfg.direction_lean] || TLC_LEAN.faded;
     let s = '';
     names.forEach((n, i) => {
-      const a = (90 - i * 45) * Math.PI / 180, col = i === prim ? '#EF9F27' : i === sec ? '#FAC775' : 'var(--off)';
-      s += `<line x1="${80 + 18 * Math.cos(a)}" y1="${80 - 18 * Math.sin(a)}" x2="${80 + 48 * Math.cos(a)}" y2="${80 - 48 * Math.sin(a)}" stroke="${col}" stroke-width="9" stroke-linecap="round"/>`;
+      const a = (90 - i * 45) * Math.PI / 180, col = i === prim ? '#EF9F27' : i === sec ? lean[0] : 'var(--off)', op = i === sec ? lean[1] : 1;
+      s += `<line x1="${80 + 18 * Math.cos(a)}" y1="${80 - 18 * Math.sin(a)}" x2="${80 + 48 * Math.cos(a)}" y2="${80 - 48 * Math.sin(a)}" stroke="${col}"${op < 1 ? ` stroke-opacity="${op}"` : ''} stroke-width="9" stroke-linecap="round"/>`;
       if (i % 2 === 0) s += `<text x="${80 + 64 * Math.cos(a)}" y="${85 - 64 * Math.sin(a)}" text-anchor="middle" style="font-size:13px;font-weight:500;fill:var(--secondary-text-color)">${n}</text>`;
     });
     s += `<circle cx="80" cy="80" r="5" fill="var(--off)"/>`;
@@ -566,7 +569,7 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     out.wind = () => {
       const wu = this._wu(), wl = TLC_WIND[wu][0], ws = tlcRange(c.wind_scale, { min: wl[0], max: wl[wl.length - 1], bars: wl.length });
       const w = this._n('wind') || 0, gu = this._n('gust') || 0, wt = (ws && tlcGraduated(ws)) || wl;
-      return `<div class="h"><b>Wind and gust, ${tlcEsc(wu)}</b><span><i class="dot" style="background:#EF9F27"></i> ${w.toFixed(1)} wind${this._e.gust ? ` · <span${this._mi('gust')}><i class="dot" style="background:#FAC775"></i> ${gu.toFixed(1)} gust</span>` : ''}</span></div>${this._scale(wt.map(v => String(+v.toFixed(2))), i => w >= wt[i] ? '#EF9F27' : gu >= wt[i] ? '#FAC775' : '')}`;
+      return `<div class="h"><b>Wind and gust, ${tlcEsc(wu)}</b><span><i class="dot" style="background:#EF9F27"></i> ${w.toFixed(1)} wind${this._e.gust ? ` · <span${this._mi('gust')}><i class="dot" style="background:#E24B4A"></i> ${gu.toFixed(1)} gust</span>` : ''}</span></div>${this._scale(wt.map(v => String(+v.toFixed(2))), i => w >= wt[i] ? '#EF9F27' : gu >= wt[i] ? '#E24B4A' : '')}`;
     };
     const ent = { precipitation: 'rate', uv: 'uv', rain_today: 'rain', wind: 'wind' };
     return `<div class="p s6 t12 scs">${items.map(i => `<div${TLC_HALF_ITEMS.includes(i) ? '' : ' class="full"'}${this._mi(ent[i])}>${out[i]()}</div>`).join('')}</div>`;
@@ -731,7 +734,7 @@ const TLC_SCALE_FIELDS = [
 // Flat ha-form data <-> card config. Keys equal to defaults are left out of
 // the config so the saved YAML stays minimal.
 const tlcToForm = cfg => {
-  const c = cfg || {}, d = { title: c.title || '', weather: c.weather || '' };
+  const c = cfg || {}, d = { title: c.title || '', weather: c.weather || '', direction_lean: c.direction_lean || 'faded' };
   TLC_SCALE_FIELDS.forEach(([k, , f]) => f.forEach(x => { const v = (c[k] || {})[x]; if (v != null) d[k + '__' + x] = v; }));
   Object.keys(TLC_ENTITY_LABELS).forEach(k => { d['inc__' + k] = !(c.exclude || []).includes(k); d['ent__' + k] = (c.entities || {})[k] || ''; });
   return d;
@@ -739,6 +742,7 @@ const tlcToForm = cfg => {
 const tlcFromForm = (cfg, d) => {
   const c = Object.assign({}, cfg);
   ['title', 'weather'].forEach(k => { if (d[k]) c[k] = d[k]; else delete c[k]; });
+  if (d.direction_lean && d.direction_lean !== 'faded') c.direction_lean = d.direction_lean; else delete c.direction_lean;
   TLC_SCALE_FIELDS.forEach(([k, , f]) => {
     const o = {}; f.forEach(x => { const v = d[k + '__' + x]; if (v !== undefined && v !== null && v !== '' && !isNaN(Number(v))) o[x] = Number(v); });
     if (Object.keys(o).length) c[k] = o; else delete c[k];
@@ -815,7 +819,8 @@ class TempestLightmapCardEditor extends HTMLElement {
     this._defaults = defaults; this._units = { temperature_bar: tu, rain_scale: ru, wind_scale: wu, rain_intensity: ru + '/hr', alerts: { heat: tu, wind: wu } };
     const num = { number: { mode: 'box', step: 'any' } };
     return {
-      general: [{ name: 'title', selector: { text: {} } }, { name: 'weather', selector: { entity: { domain: 'weather' } } }],
+      general: [{ name: 'title', selector: { text: {} } }, { name: 'weather', selector: { entity: { domain: 'weather' } } },
+        { name: 'direction_lean', selector: { select: { mode: 'dropdown', options: [{ value: 'faded', label: 'Faded orange' }, { value: 'grey', label: 'Warm grey' }, { value: 'amber', label: 'Dark amber' }] } } }],
       // One plain form per group: several same-named expandables in one ha-form render nothing.
       scales: TLC_SCALE_FIELDS.map(([k, , f]) => [{ type: 'grid', name: k, flatten: true, schema: f.map(x => ({ name: k + '__' + x, selector: num })) }]),
       entities: Object.keys(TLC_ENTITY_LABELS).map(k => ({ type: 'grid', name: 'row__' + k, flatten: true, schema: [
@@ -850,6 +855,7 @@ class TempestLightmapCardEditor extends HTMLElement {
     const n = (s && s.name) || '';
     if (n === 'title') return 'Title';
     if (n === 'weather') return 'Weather entity';
+    if (n === 'direction_lean') return 'Wind direction: second bar colour';
     if (n.startsWith('inc__')) return 'Show ' + TLC_ENTITY_LABELS[n.slice(5)];
     if (n.startsWith('ent__')) return TLC_ENTITY_LABELS[n.slice(5)] + ' entity';
     const f = this._field(n);
@@ -861,6 +867,7 @@ class TempestLightmapCardEditor extends HTMLElement {
   _helper(s) {
     const n = (s && s.name) || '', r = this._resolved() || {};
     if (n === 'title') return 'Text on the side tab. Default: Weather station';
+    if (n === 'direction_lean') return 'The bar the wind leans toward, when it is between two points. Default: Faded orange';
     if (n === 'weather') return r.weather ? 'Blank = auto: ' + r.weather : 'No Tempest weather entity found; pick one';
     if (n.startsWith('ent__')) { const a = r[n.slice(5)]; return a ? 'Blank = auto: ' + a : 'Not found automatically'; }
     if (n.startsWith('inc__')) return '';
