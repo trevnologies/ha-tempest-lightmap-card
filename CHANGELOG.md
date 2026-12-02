@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+### Added
+- History for fast-updating wind sensors: tapping wind speed or wind direction, and the wind line in *Wind and gust · 24h*, use a recorded `<entity>_average` sensor when one exists, so they still show history when the live sensors are left out of the recorder. The card keeps showing the live values. A new `history:` option (`wind`, `dir`) sets the history entity explicitly.
+
 ## 1.2.1
 
 ### Fixed

@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.2.1';
+const TLC_VERSION = '1.3.0';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -248,13 +248,20 @@ class TempestLightmapCard extends HTMLElement {
     e.moon = ov.moon || (moonReg ? moonReg.entity_id : (h.states['sensor.moon_phase'] ? 'sensor.moon_phase' : null));
     TLC_DERIVED.forEach(k => { e[k] = ov[k] || null; });
     (c.exclude || []).forEach(k => { if (k !== 'weather' && k in e) e[k] = null; });
+    // Where history and the entity dialog come from for wind speed and
+    // direction. Fast-updating live sensors are often left out of the
+    // recorder, so a recorded "<entity>_average" sibling is used when one
+    // exists; `history:` in the card config overrides either.
+    const hc = c.history || {}, avg = id => (id && h.states[id + '_average'] ? id + '_average' : id);
+    e.hwind = hc.wind || avg(e.wind);
+    e.hdir = hc.dir || avg(e.dir);
     this._regRef = h.entities;
     // Only drop loaded data the change actually affects: forecasts depend on
     // the weather entity, history/statistics on the charted sensors.
     const old = this._e || {}, chg = ks => ks.some(k => old[k] !== e[k]);
     if (JSON.stringify(e) !== JSON.stringify(this._e)) {
       if (chg(['weather'])) { this._stop(); this._fc = { hourly: [], daily: [] }; }
-      if (chg(['temp', 'dew', 'wind', 'gust', 'press', 'rain'])) {
+      if (chg(['temp', 'dew', 'wind', 'hwind', 'gust', 'press', 'rain'])) {
         this._h = {}; this._rain = []; this._rainStart = null;
         clearInterval(this._hi); this._hi = null;       // _start() refetches for the new sensors
       }
@@ -306,7 +313,7 @@ class TempestLightmapCard extends HTMLElement {
   }
   async _fetch() {
     const h = this._hass, e = this._e, end = new Date(), start = new Date(end.getTime() - 864e5);
-    const ids = [e.temp, e.dew, e.wind, e.gust, e.press].filter(Boolean);
+    const ids = [e.temp, e.dew, e.hwind, e.gust, e.press].filter(Boolean);
     try {
       const r = await h.callWS({ type: 'history/history_during_period', start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false });
       const out = {};
@@ -355,7 +362,12 @@ class TempestLightmapCard extends HTMLElement {
   }
   _n(k) { const x = parseFloat(this._s(k)); return isNaN(x) ? null : x; }
   // Attribute that makes an element open the more-info dialog for entity key k.
-  _mi(k) { const id = this._e && this._e[k]; return id ? ` data-mi="${tlcEsc(id)}"` : ''; }
+  // Entity opened when a value is tapped: wind speed and direction open their
+  // history entity (see _resolve) so the dialog shows recorded history.
+  _mi(k) {
+    const e = this._e, id = e && ({ wind: e.hwind, dir: e.hdir }[k] || e[k]);
+    return id ? ` data-mi="${tlcEsc(id)}"` : '';
+  }
   _f(k, d = 0) { const x = this._n(k); return x == null ? '—' : x.toFixed(d); }
 
   _render() {
@@ -610,7 +622,7 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
   _windChart() {
     const e = this._e, h = this._h, wu = tlcEsc(this._wu());
     const items = e.gust ? [[`wind ${this._f('wind', 1)}`, '#EF9F27'], [`gust ${this._f('gust', 1)} ${wu}`, '#E24B4A', 'gust']] : [[`wind ${this._f('wind', 1)} ${wu}`, '#EF9F27']];
-    return `<div class="p s6"${this._mi('wind')}>${this._head('Wind and gust · 24h', items)}${this._line([{ pts: h[e.wind], color: '#EF9F27', zero: true }, { pts: h[e.gust], color: '#E24B4A', agg: 'max', w: 1.5 }], 864e5, 0)}</div>`;
+    return `<div class="p s6"${this._mi('wind')}>${this._head('Wind and gust · 24h', items)}${this._line([{ pts: h[e.hwind], color: '#EF9F27', zero: true }, { pts: h[e.gust], color: '#E24B4A', agg: 'max', w: 1.5 }], 864e5, 0)}</div>`;
   }
   _pressChart() {
     const e = this._e, h = this._h, pd = this._pd(), [pmin, pmax] = this._pRange();

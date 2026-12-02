@@ -102,6 +102,18 @@ wind speed.
 | Moon phase panel | Moon phase |
 | Wind, pressure and daily rain charts | Wind speed, sea-level pressure, rain today (legend entries open their own sensor) |
 
+Wind speed and wind direction update every few seconds, so many setups leave
+them out of the recorder. For those two, taps and the 24-hour wind chart use a
+recorded `<entity>_average` sensor when one exists (for example
+`sensor.my_station_wind_speed_average`), while the card keeps showing the live
+value. To choose the history entity yourself:
+
+```yaml
+history:
+  wind: sensor.my_station_wind_speed_average
+  dir: sensor.my_station_wind_direction_average
+```
+
 ## Visual editor
 
 Everything below can be set from the card editor; the YAML is shown for
