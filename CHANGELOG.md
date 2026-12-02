@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.2
+
+### Fixed
+- *Daily rain · 30 days*: a day after a rainy day showed at least the previous day's total, because the daily maximum of a rain-today sensor includes the last value before its midnight reset. Daily totals now come from hourly statistics, skipping the hour in which the sensor resets, and today's bar uses the sensor's live value. The chart total and *days since rain* are corrected with it.
+
 ## 1.3.1
 
 ### Changed

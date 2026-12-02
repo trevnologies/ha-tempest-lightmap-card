@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.3.1';
+const TLC_VERSION = '1.3.2';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -338,8 +338,20 @@ class TempestLightmapCard extends HTMLElement {
     } catch (err) { this._h = {}; }
     if (e.rain) try {
       const s0 = new Date(end); s0.setHours(0, 0, 0, 0); s0.setDate(s0.getDate() - 29);
-      const r2 = await h.callWS({ type: 'recorder/statistics_during_period', start_time: s0.toISOString(), end_time: end.toISOString(), statistic_ids: [e.rain], period: 'day', types: ['max'] });
-      this._rain = (r2[e.rain] || []).map(x => [typeof x.start === 'number' ? x.start : Date.parse(x.start), this._toRain(x.max || 0, this._u('rain'))]);
+      // Daily totals from hourly maxima of the rain-today sensor. The hour in
+      // which the sensor resets (local midnight) still starts with the previous
+      // day's total, so its max is that total; it is skipped. Rain that falls in
+      // that hour is still counted, because the next hour starts with it.
+      const r2 = await h.callWS({ type: 'recorder/statistics_during_period', start_time: s0.toISOString(), end_time: end.toISOString(), statistic_ids: [e.rain], period: 'hour', types: ['max'] });
+      const day = {}, u = this._u('rain');
+      (r2[e.rain] || []).forEach(x => {
+        const d = new Date(typeof x.start === 'number' ? x.start : Date.parse(x.start));
+        if (d.getHours() === 0) return;
+        d.setHours(0, 0, 0, 0);
+        const k = d.getTime(), v = this._toRain(x.max || 0, u);
+        day[k] = Math.max(day[k] || 0, v);
+      });
+      this._rain = Object.keys(day).map(k => [+k, day[k]]);
       this._rainStart = s0.getTime();
     } catch (err) { this._rain = []; }
     this._dirty = true; this._schedule();
@@ -677,7 +689,8 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     else {
       const v = new Array(days).fill(0);
       this._rain.forEach(([t, x]) => { const i = Math.round((t - start) / 864e5); if (i >= 0 && i < days) v[i] = Math.max(v[i], x); });
-      const today = this._rainNow('rain') || 0; v[days - 1] = Math.max(v[days - 1], today);
+      // Today is the sensor's live value (the current hour has no statistics yet).
+      const today = this._rainNow('rain'); if (today != null && !isNaN(today)) v[days - 1] = today;
       const mx = Math.max(this._rainIn() ? 0.25 : 5, ...v), total = v.reduce((a, b) => a + b, 0), bw = 554 / days;
       let s = `<line x1="40" x2="594" y1="122" y2="122" stroke="var(--divider-color)"/><text x="34" y="16" text-anchor="end" style="font-size:10px;fill:var(--secondary-text-color)">${mx.toFixed(this._rd())}</text><text x="34" y="125" text-anchor="end" style="font-size:10px;fill:var(--secondary-text-color)">0</text>`;
       v.forEach((x, i) => { const hgt = x > 0 ? Math.max(3, x / mx * 110) : 3; s += `<rect x="${(40 + i * bw + 1.5).toFixed(1)}" y="${122 - hgt}" width="${(bw - 3).toFixed(1)}" height="${hgt}" rx="2" fill="${x > 0 ? '#378ADD' : 'var(--off)'}"/>`; });
