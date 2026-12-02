@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.2.1';
+const TLC_VERSION = '1.3.0';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -211,6 +211,10 @@ svg text{font-family:inherit}
 .fl{height:10px;border-radius:5px;background:rgba(255,255,255,.2);margin:7px 0}
 .fl.on{background:#FAC775}.fl.cur{outline:2px solid #fff;outline-offset:2px}
 .fcap{text-align:center;font-size:12px;opacity:.8;margin:6px 0}
+.w{position:relative}.ch{position:relative}
+.tip{position:absolute;z-index:2;pointer-events:none;display:none;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.tip b{display:block;font-weight:500;color:var(--fg2);font-size:11px}.tip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.gd{position:absolute;z-index:1;pointer-events:none;display:none;width:1px;background:var(--fg2);opacity:.5}
 .nd{font-size:12px;color:var(--fg2);padding:24px 0;text-align:center}
 [data-mi]{cursor:pointer;border-radius:8px;transition:background-color .15s}
 [data-mi]:hover{background-color:color-mix(in srgb,var(--primary-text-color) 5%,transparent)}
@@ -248,13 +252,20 @@ class TempestLightmapCard extends HTMLElement {
     e.moon = ov.moon || (moonReg ? moonReg.entity_id : (h.states['sensor.moon_phase'] ? 'sensor.moon_phase' : null));
     TLC_DERIVED.forEach(k => { e[k] = ov[k] || null; });
     (c.exclude || []).forEach(k => { if (k !== 'weather' && k in e) e[k] = null; });
+    // Where history and the entity dialog come from for wind speed and
+    // direction. Fast-updating live sensors are often left out of the
+    // recorder, so a recorded "<entity>_average" sibling is used when one
+    // exists; `history:` in the card config overrides either.
+    const hc = c.history || {}, avg = id => (id && h.states[id + '_average'] ? id + '_average' : id);
+    e.hwind = hc.wind || avg(e.wind);
+    e.hdir = hc.dir || avg(e.dir);
     this._regRef = h.entities;
     // Only drop loaded data the change actually affects: forecasts depend on
     // the weather entity, history/statistics on the charted sensors.
     const old = this._e || {}, chg = ks => ks.some(k => old[k] !== e[k]);
     if (JSON.stringify(e) !== JSON.stringify(this._e)) {
       if (chg(['weather'])) { this._stop(); this._fc = { hourly: [], daily: [] }; }
-      if (chg(['temp', 'dew', 'wind', 'gust', 'press', 'rain'])) {
+      if (chg(['temp', 'dew', 'wind', 'hwind', 'gust', 'press', 'rain'])) {
         this._h = {}; this._rain = []; this._rainStart = null;
         clearInterval(this._hi); this._hi = null;       // _start() refetches for the new sensors
       }
@@ -267,7 +278,17 @@ class TempestLightmapCard extends HTMLElement {
     if (h.themes && typeof h.themes.darkMode === 'boolean') this.toggleAttribute('dark', h.themes.darkMode);
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
-      this.shadowRoot.innerHTML = `<style>${TLC_CSS}</style><div class="w"><div class="g" id="g"></div></div>`;
+      this.shadowRoot.innerHTML = `<style>${TLC_CSS}</style><div class="w"><div class="g" id="g"></div><div class="gd" id="gd"></div><div class="tip" id="tip"></div></div>`;
+      // Hovering a chart with a mouse shows the time and values under the
+      // pointer. The tooltip sits outside the panels, so live updates that
+      // redraw a chart do not remove it; it is refreshed after each render.
+      this.shadowRoot.addEventListener('pointermove', ev => {
+        if (ev.pointerType !== 'mouse') return;
+        const ch = ev.composedPath().find(n => n.classList && n.classList.contains('ch'));
+        this._tip = ch ? { p: ch.closest('.pw').dataset.p, x: ev.clientX } : null;
+        this._showTip();
+      });
+      this.addEventListener('pointerleave', () => { this._tip = null; this._showTip(); });
       // Tapping anything tagged with an entity opens HA's more-info dialog for
       // it; the innermost tagged element wins (e.g. gust inside the wind scale).
       this.shadowRoot.addEventListener('scroll', ev => {
@@ -306,7 +327,7 @@ class TempestLightmapCard extends HTMLElement {
   }
   async _fetch() {
     const h = this._hass, e = this._e, end = new Date(), start = new Date(end.getTime() - 864e5);
-    const ids = [e.temp, e.dew, e.wind, e.gust, e.press].filter(Boolean);
+    const ids = [e.temp, e.dew, e.hwind, e.gust, e.press].filter(Boolean);
     try {
       const r = await h.callWS({ type: 'history/history_during_period', start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false });
       const out = {};
@@ -355,7 +376,12 @@ class TempestLightmapCard extends HTMLElement {
   }
   _n(k) { const x = parseFloat(this._s(k)); return isNaN(x) ? null : x; }
   // Attribute that makes an element open the more-info dialog for entity key k.
-  _mi(k) { const id = this._e && this._e[k]; return id ? ` data-mi="${tlcEsc(id)}"` : ''; }
+  // Entity opened when a value is tapped: wind speed and direction open their
+  // history entity (see _resolve) so the dialog shows recorded history.
+  _mi(k) {
+    const e = this._e, id = e && ({ wind: e.hwind, dir: e.hdir }[k] || e[k]);
+    return id ? ` data-mi="${tlcEsc(id)}"` : '';
+  }
   _f(k, d = 0) { const x = this._n(k); return x == null ? '—' : x.toFixed(d); }
 
   _render() {
@@ -400,6 +426,7 @@ class TempestLightmapCard extends HTMLElement {
     catch (err) { g.innerHTML = `<div class="p s12 nd">Tempest card error: ${tlcEsc(err.message)}</div>`; this._keys = null; }
     const hs = g.querySelector('.hs.m');
     if (hs && this._hsx) { hs.scrollLeft = this._hsx; this._pager(hs); }
+    if (this._tip) this._showTip();
   }
   // Marks the pager dot for the half of the hourly chart in view.
   _pager(hs) {
@@ -575,6 +602,28 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     return `${stack}<div class="p s12 st" style="grid-template-columns:${items.map(i => `minmax(${TLC_COND_MIN[i]}px,${TLC_COND_WIDTH[i]})`).join(' ')}">${items.map((i, k) => out[i](align(k))).join('')}</div>`;
   }
 
+  // Draws the hover tooltip and guide line for the chart in this._tip.
+  _showTip() {
+    const r = this.shadowRoot, tip = r.getElementById('tip'), gd = r.getElementById('gd');
+    const pw = this._tip && r.querySelector(`.pw[data-p="${this._tip.p}"]`), ch = pw && pw.querySelector('.ch');
+    let d = null; try { d = ch && JSON.parse(ch.dataset.tt); } catch (e) {}
+    const svg = ch && ch.querySelector('svg');
+    if (!d || !svg) { tip.style.display = gd.style.display = 'none'; return; }
+    const sb = svg.getBoundingClientRect(), wb = r.querySelector('.w').getBoundingClientRect(), k = sb.width / 600;
+    const vx = (this._tip.x - sb.left) / k;
+    let i = d.bar ? Math.floor((vx - 40) / d.bw) : Math.round((vx - 40) / (554 / (d.n - 1)));
+    i = Math.max(0, Math.min(d.n - 1, i));
+    const rows = d.s.map(x => x.v[i] == null ? '' : `<div><i style="background:${x.c}"></i>${tlcEsc(x.l)} ${x.v[i].toFixed(x.d)}${tlcEsc(x.u)}</div>`).join('');
+    if (!rows) { tip.style.display = gd.style.display = 'none'; return; }
+    const t = new Date(d.t0 + i * d.dt);
+    tip.innerHTML = `<b>${d.bar ? t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : t.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</b>${rows}`;
+    const vxi = d.bar ? 40 + (i + 0.5) * d.bw : 40 + i * 554 / (d.n - 1), px = sb.left - wb.left + vxi * k;
+    Object.assign(gd.style, { display: 'block', left: px + 'px', top: (sb.top - wb.top + 10 * k) + 'px', height: (112 * k) + 'px' });
+    tip.style.display = 'block';
+    const tw = tip.offsetWidth, left = px + 12 + tw > wb.width ? px - 12 - tw : px + 12;
+    Object.assign(tip.style, { left: Math.max(0, left) + 'px', top: (sb.top - wb.top + 8 * k) + 'px' });
+  }
+
   _line(series, span, dec) {
     const end = Date.now(), start = end - span, N = 96, bw = span / N;
     const S = series.map(sr => {
@@ -599,22 +648,23 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
       if (si === 0) s += `<polygon points="${pts[0].split(',')[0]},122 ${pts.join(' ')} ${pts[pts.length - 1].split(',')[0]},122" fill="${sr.color}" opacity=".13"/>`;
       s += `<polyline points="${pts.join(' ')}" fill="none" stroke="${sr.color}" stroke-width="${sr.w || 2}" stroke-linejoin="round" stroke-linecap="round"/>`;
     });
-    return `<svg viewBox="0 0 600 150" width="100%">${s}</svg>`;
+    const tt = { t0: start + bw / 2, dt: bw, n: N, s: S.filter(sr => sr.pts && sr.pts.length).map(sr => ({ l: sr.l || '', u: sr.u || '', d: sr.d == null ? dec : sr.d, c: sr.color, v: sr.b.map(v => v == null ? null : +v.toFixed(3)) })) };
+    return `<div class="ch" data-tt="${tlcEsc(JSON.stringify(tt))}"><svg viewBox="0 0 600 150" width="100%">${s}</svg></div>`;
   }
 
   _head(t, items) { return `<div class="h"><b>${t}</b><span>${items.map(i => `<span${i[2] ? this._mi(i[2]) : ''}><i class="dot" style="background:${i[1]}"></i> ${i[0]}</span>`).join(' &nbsp; ')}</span></div>`; }
   _tempChart() {
     const e = this._e, h = this._h, dew = e.dew ? [[`dew point ${this._f('dew')}°`, '#26A3C6', 'dew']] : [];
-    return `<div class="p s6"${this._mi('temp')}>${this._head('Temperature · 24h', [[`air ${this._f('temp', 1)}°`, '#D85A30'], ...dew])}${this._line([{ pts: h[e.temp], color: '#D85A30' }, { pts: h[e.dew], color: '#26A3C6', w: 1.5 }], 864e5, 0)}</div>`;
+    return `<div class="p s6"${this._mi('temp')}>${this._head('Temperature · 24h', [[`air ${this._f('temp', 1)}°`, '#D85A30'], ...dew])}${this._line([{ pts: h[e.temp], color: '#D85A30', l: 'air', u: '°', d: 1 }, { pts: h[e.dew], color: '#26A3C6', w: 1.5, l: 'dew point', u: '°', d: 1 }], 864e5, 0)}</div>`;
   }
   _windChart() {
     const e = this._e, h = this._h, wu = tlcEsc(this._wu());
     const items = e.gust ? [[`wind ${this._f('wind', 1)}`, '#EF9F27'], [`gust ${this._f('gust', 1)} ${wu}`, '#E24B4A', 'gust']] : [[`wind ${this._f('wind', 1)} ${wu}`, '#EF9F27']];
-    return `<div class="p s6"${this._mi('wind')}>${this._head('Wind and gust · 24h', items)}${this._line([{ pts: h[e.wind], color: '#EF9F27', zero: true }, { pts: h[e.gust], color: '#E24B4A', agg: 'max', w: 1.5 }], 864e5, 0)}</div>`;
+    return `<div class="p s6"${this._mi('wind')}>${this._head('Wind and gust · 24h', items)}${this._line([{ pts: h[e.hwind], color: '#EF9F27', zero: true, l: 'wind', u: ' ' + this._wu(), d: 1 }, { pts: h[e.gust], color: '#E24B4A', agg: 'max', w: 1.5, l: 'gust', u: ' ' + this._wu(), d: 1 }], 864e5, 0)}</div>`;
   }
   _pressChart() {
     const e = this._e, h = this._h, pd = this._pd(), [pmin, pmax] = this._pRange();
-    return `<div class="p s6"${this._mi('press')}>${this._head('Pressure · 24h', [[`${this._f('press', pd)} ${tlcEsc(this._pu())}`, '#7F77DD'], [`range ${pmin}–${pmax}`, 'var(--off)']])}${this._line([{ pts: h[e.press], color: '#7F77DD' }], 864e5, pd)}</div>`;
+    return `<div class="p s6"${this._mi('press')}>${this._head('Pressure · 24h', [[`${this._f('press', pd)} ${tlcEsc(this._pu())}`, '#7F77DD'], [`range ${pmin}–${pmax}`, 'var(--off)']])}${this._line([{ pts: h[e.press], color: '#7F77DD', l: 'pressure', u: ' ' + this._pu(), d: pd }], 864e5, pd)}</div>`;
   }
 
   _rainChart() {
@@ -629,7 +679,8 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
       let s = `<line x1="40" x2="594" y1="122" y2="122" stroke="var(--divider-color)"/><text x="34" y="16" text-anchor="end" style="font-size:10px;fill:var(--secondary-text-color)">${mx.toFixed(this._rd())}</text><text x="34" y="125" text-anchor="end" style="font-size:10px;fill:var(--secondary-text-color)">0</text>`;
       v.forEach((x, i) => { const hgt = x > 0 ? Math.max(3, x / mx * 110) : 3; s += `<rect x="${(40 + i * bw + 1.5).toFixed(1)}" y="${122 - hgt}" width="${(bw - 3).toFixed(1)}" height="${hgt}" rx="2" fill="${x > 0 ? '#378ADD' : 'var(--off)'}"/>`; });
       [0, 10, 20, 29].forEach(i => { const d = new Date(start + i * 864e5); s += `<text x="${40 + i * bw + bw / 2}" y="146" text-anchor="middle" style="font-size:10px;fill:var(--secondary-text-color)">${i === 29 ? 'today' : d.toLocaleDateString([], { month: 'short', day: 'numeric' })}</text>`; });
-      body = `<svg viewBox="0 0 600 150" width="100%">${s}</svg>`;
+      const tt = { bar: 1, bw, t0: start, dt: 864e5, n: days, s: [{ l: 'rain', u: ' ' + this._ru(), d: this._rd(), c: '#378ADD', v }] };
+      body = `<div class="ch" data-tt="${tlcEsc(JSON.stringify(tt))}"><svg viewBox="0 0 600 150" width="100%">${s}</svg></div>`;
       this._rainTotal = total;
     }
     return `<div class="p s6"${this._mi('rain')}><div class="h"><b>Daily rain · 30 days</b><span><i class="dot" style="background:#378ADD"></i> ${(this._rainTotal || 0).toFixed(this._rd())} ${this._ru()} total</span></div>${body}</div>`;

@@ -83,6 +83,13 @@ The Marketplace registers the dashboard resource for you.
 The card is designed for a **Panel** view. In a Sections view it takes the
 full width.
 
+## Chart tooltips
+
+With a mouse, hover over any of the 24-hour charts or the daily rain chart
+to see the time and value under the pointer. The 24-hour charts are drawn in
+15-minute buckets (the average, or the highest gust), so the tooltip shows
+that bucket's value.
+
 ## Tapping the card
 
 Tapping a value opens the same entity dialog you get from the integration's
@@ -101,6 +108,18 @@ wind speed.
 | Pressure trend / pressure value | Pressure trend / sea-level pressure |
 | Moon phase panel | Moon phase |
 | Wind, pressure and daily rain charts | Wind speed, sea-level pressure, rain today (legend entries open their own sensor) |
+
+Wind speed and wind direction update every few seconds, so many setups leave
+them out of the recorder. For those two, taps and the 24-hour wind chart use a
+recorded `<entity>_average` sensor when one exists (for example
+`sensor.my_station_wind_speed_average`), while the card keeps showing the live
+value. To choose the history entity yourself:
+
+```yaml
+history:
+  wind: sensor.my_station_wind_speed_average
+  dir: sensor.my_station_wind_direction_average
+```
 
 ## Visual editor
 
