@@ -225,6 +225,7 @@ overrides and exclusions from the config.
 | `uv` | UV index |
 | `rate` | Precipitation intensity, "raining now" |
 | `rain` | Rain today, 30-day chart, days since rain |
+| `rain_yesterday` | Final total for yesterday (after Tempest's Rain Check correction); used for past days in the 30-day chart, so they match the Tempest app. Optional: without it, past days use `rain` |
 | `strikes` | Lightning strikes, last 3h |
 | `heat` | Heat index (heat alert) |
 | `ts` | Live / stale indicator |

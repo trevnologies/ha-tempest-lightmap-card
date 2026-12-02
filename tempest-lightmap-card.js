@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.3.2';
+const TLC_VERSION = '1.3.3';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -11,6 +11,7 @@ const TLC_SUFFIX = {
   temp: '_air_temperature', feels: '_feels_like', dew: '_dew_point', hum: '_relative_humidity',
   wind: '_wind_speed', gust: '_wind_gust', dir: '_wind_direction', press: '_sea_level_pressure',
   trend: '_pressure_trend', uv: '_uv_index', rate: '_rain_intensity', rain: '_rain_accumulation_today',
+  rain_yesterday: '_rain_accumulation_yesterday',
   strikes: '_lightning_detected_last_3_hrs', heat: '_heat_index', ts: '_timestamp'
 };
 // Derived by the card unless the user overrides them with an entity.
@@ -46,7 +47,7 @@ const TLC_COND_MIN = { conditions: 440, pressure: 140, moon: 304 };
 const TLC_ENTITY_LABELS = {
   temp: 'Air temperature', feels: 'Feels like', dew: 'Dew point', hum: 'Humidity', wind: 'Wind speed', gust: 'Wind gust',
   dir: 'Wind direction', press: 'Sea-level pressure', trend: 'Pressure trend', uv: 'UV index', rate: 'Rain intensity',
-  rain: 'Rain today', strikes: 'Lightning (3h)', heat: 'Heat index', ts: 'Last update', moon: 'Moon phase', sun: 'Sun'
+  rain: 'Rain today', rain_yesterday: 'Rain yesterday (final)', strikes: 'Lightning (3h)', heat: 'Heat index', ts: 'Last update', moon: 'Moon phase', sun: 'Sun'
 };
 const TLC_MAX_MARKS = 13;
 
@@ -267,7 +268,7 @@ class TempestLightmapCard extends HTMLElement {
     const old = this._e || {}, chg = ks => ks.some(k => old[k] !== e[k]);
     if (JSON.stringify(e) !== JSON.stringify(this._e)) {
       if (chg(['weather'])) { this._stop(); this._fc = { hourly: [], daily: [] }; }
-      if (chg(['temp', 'dew', 'wind', 'hwind', 'gust', 'press', 'rain'])) {
+      if (chg(['temp', 'dew', 'wind', 'hwind', 'gust', 'press', 'rain', 'rain_yesterday'])) {
         this._h = {}; this._rain = []; this._rainStart = null;
         clearInterval(this._hi); this._hi = null;       // _start() refetches for the new sensors
       }
@@ -342,15 +343,25 @@ class TempestLightmapCard extends HTMLElement {
       // which the sensor resets (local midnight) still starts with the previous
       // day's total, so its max is that total; it is skipped. Rain that falls in
       // that hour is still counted, because the next hour starts with it.
-      const r2 = await h.callWS({ type: 'recorder/statistics_during_period', start_time: s0.toISOString(), end_time: end.toISOString(), statistic_ids: [e.rain], period: 'hour', types: ['max'] });
-      const day = {}, u = this._u('rain');
-      (r2[e.rain] || []).forEach(x => {
+      //
+      // When a "rain yesterday" sensor is available (Tempest's end-of-day
+      // total, corrected by Rain Check), its value during day D+1 replaces the
+      // raw total for day D. It too skips the midnight hour, which still holds
+      // the day before's value; the last hour of D+1 wins if it is revised.
+      const ids = [e.rain, e.rain_yesterday].filter(Boolean);
+      const r2 = await h.callWS({ type: 'recorder/statistics_during_period', start_time: s0.toISOString(), end_time: end.toISOString(), statistic_ids: ids, period: 'hour', types: ['max'] });
+      const hours = (id, f) => (r2[id] || []).forEach(x => {
         const d = new Date(typeof x.start === 'number' ? x.start : Date.parse(x.start));
         if (d.getHours() === 0) return;
-        d.setHours(0, 0, 0, 0);
-        const k = d.getTime(), v = this._toRain(x.max || 0, u);
-        day[k] = Math.max(day[k] || 0, v);
+        const t = d.getTime(); d.setHours(0, 0, 0, 0); f(d, t, x.max || 0);
       });
+      const day = {}, fin = {}, u = this._u('rain'), uy = this._u('rain_yesterday');
+      hours(e.rain, (d, t, mx) => { const k = d.getTime(); day[k] = Math.max(day[k] || 0, this._toRain(mx, u)); });
+      if (e.rain_yesterday) hours(e.rain_yesterday, (d, t, mx) => {
+        d.setDate(d.getDate() - 1); const k = d.getTime();
+        if (!fin[k] || t > fin[k][0]) fin[k] = [t, this._toRain(mx, uy)];
+      });
+      Object.keys(fin).forEach(k => { day[k] = fin[k][1]; });
       this._rain = Object.keys(day).map(k => [+k, day[k]]);
       this._rainStart = s0.getTime();
     } catch (err) { this._rain = []; }
@@ -380,7 +391,7 @@ class TempestLightmapCard extends HTMLElement {
     if (this._e.since) return this._s('since') || '—';
     if (!this._rainStart) return '—';
     if ((this._rainNow('rain') || 0) > 0) return '0';
-    let last = -1; this._rain.forEach(([t, x]) => { const i = Math.round((t - this._rainStart) / 864e5); if (x > 0 && i > last && i < 30) last = i; });
+    const v = this._rainDays(); let last = -1; v.forEach((x, i) => { if (x > 0) last = i; });
     return last < 0 ? '30+' : String(29 - last);
   }
   _pRange() {
@@ -682,15 +693,25 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     return `<div class="p s6"${this._mi('press')}>${this._head('Pressure · 24h', [[`${this._f('press', pd)} ${tlcEsc(this._pu())}`, '#7F77DD'], [`range ${pmin}–${pmax}`, 'var(--off)']])}${this._line([{ pts: h[e.press], color: '#7F77DD', l: 'pressure', u: ' ' + this._pu(), d: pd }], 864e5, pd)}</div>`;
   }
 
+  // The 30 daily totals, oldest first, ending today.
+  _rainDays() {
+    const start = this._rainStart, days = 30, v = new Array(days).fill(0);
+    this._rain.forEach(([t, x]) => { const i = Math.round((t - start) / 864e5); if (i >= 0 && i < days) v[i] = Math.max(v[i], x); });
+    // Today is the sensor's live value (the current hour has no statistics yet).
+    const today = this._rainNow('rain'); if (today != null && !isNaN(today)) v[days - 1] = today;
+    // Yesterday's final total, once the sensor has rolled over today (its
+    // statistics for this morning may not be compiled yet).
+    const ys = this._st('rain_yesterday'), y = this._rainNow('rain_yesterday'), mid = new Date(); mid.setHours(0, 0, 0, 0);
+    if (ys && y != null && !isNaN(y) && Date.parse(ys.last_changed) >= mid.getTime()) v[days - 2] = y;
+    return v;
+  }
+
   _rainChart() {
     const start = this._rainStart, days = 30;
     let body;
     if (!start) body = `<div class="nd">Loading…</div>`;
     else {
-      const v = new Array(days).fill(0);
-      this._rain.forEach(([t, x]) => { const i = Math.round((t - start) / 864e5); if (i >= 0 && i < days) v[i] = Math.max(v[i], x); });
-      // Today is the sensor's live value (the current hour has no statistics yet).
-      const today = this._rainNow('rain'); if (today != null && !isNaN(today)) v[days - 1] = today;
+      const v = this._rainDays();
       const mx = Math.max(this._rainIn() ? 0.25 : 5, ...v), total = v.reduce((a, b) => a + b, 0), bw = 554 / days;
       let s = `<line x1="40" x2="594" y1="122" y2="122" stroke="var(--divider-color)"/><text x="34" y="16" text-anchor="end" style="font-size:10px;fill:var(--secondary-text-color)">${mx.toFixed(this._rd())}</text><text x="34" y="125" text-anchor="end" style="font-size:10px;fill:var(--secondary-text-color)">0</text>`;
       v.forEach((x, i) => { const hgt = x > 0 ? Math.max(3, x / mx * 110) : 3; s += `<rect x="${(40 + i * bw + 1.5).toFixed(1)}" y="${122 - hgt}" width="${(bw - 3).toFixed(1)}" height="${hgt}" rx="2" fill="${x > 0 ? '#378ADD' : 'var(--off)'}"/>`; });
