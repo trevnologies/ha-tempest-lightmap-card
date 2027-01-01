@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+
+### Added
+- `time_zone` option: `server` (default), `local`, or an IANA zone such as `America/New_York`. In the visual editor it is a searchable list of every time zone, alphabetical, with its current UTC offset.
+
+### Changed
+- Times and dates now use Home Assistant's time zone by default, not the viewing device's. This covers sunrise/sunset, chart axes and tooltips, the forecast labels and *Today*. Days in *Daily rain · 30 days*, rain since midnight and *days since rain* also start at midnight in that zone, so a phone or browser in another time zone shows the same values as the server. Set `time_zone: local` to keep the old behaviour.
+
+### Fixed
+- Labels and tooltip dates on the 30-day rain chart could show the wrong day around a daylight-saving change.
+
 ## 1.3.3
 
 ### Changed

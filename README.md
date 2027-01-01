@@ -133,6 +133,7 @@ reference. Anything left at its default is not written to the config.
 | `title` | Text on the side tab | `Weather station` |
 | `weather` | Tempest weather entity | Auto-detected |
 | `direction_lean` | Colour of the second bar on the wind direction dial, lit when the wind is between two points (e.g. NNW lights N plus NW): `faded` (faded orange), `grey` (warm grey) or `amber` (dark amber) | `faded` |
+| `time_zone` | Time zone for every time and date on the card, and for where days start (daily rain, *Today*, rain since midnight): `server` (Home Assistant's configured time zone), `local` (the viewing device's time zone) or an IANA zone such as `America/New_York`. An unknown zone falls back to `server` | `server` |
 
 ### Layout
 

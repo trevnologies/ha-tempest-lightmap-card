@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.3.3';
+const TLC_VERSION = '1.4.0';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -108,6 +108,56 @@ const tlcGraduated = r => {
 const TLC_PRESS_DEC = { inHg: 2, hPa: 0, mbar: 0, kPa: 1, cbar: 1, mmHg: 0, psi: 2, Pa: 0 };
 // Colour of the second bar on the wind direction dial (the point the wind leans toward).
 const TLC_LEAN = { faded: ['#EF9F27', 0.35], grey: ['#8A7F70', 1], amber: ['#9C5F12', 1] };
+// Time zone the card shows times in and splits days by, from `time_zone`:
+// 'server' (default) = Home Assistant's configured zone, 'local' = the viewing
+// device's zone, or any IANA name. Returns an IANA name, or undefined for the
+// device's zone. An unknown name falls back to the server zone.
+const tlcTzValid = tz => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch (e) { return false; } };
+const tlcTz = (cfg, hass) => {
+  const want = (cfg && cfg.time_zone) || 'server', server = hass && hass.config && hass.config.time_zone;
+  if (want === 'local') return undefined;
+  if (want !== 'server' && tlcTzValid(want)) return want;
+  return server && tlcTzValid(server) ? server : undefined;
+};
+// Wall-clock parts of epoch ms t in zone tz (undefined = device zone).
+const tlcPartsFmt = {};
+const tlcParts = (t, tz) => {
+  const key = tz || '';
+  const f = tlcPartsFmt[key] || (tlcPartsFmt[key] = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }));
+  const p = {}; f.formatToParts(new Date(t)).forEach(x => { if (x.type !== 'literal') p[x.type] = +x.value; });
+  return { y: p.year, mo: p.month, d: p.day, h: p.hour % 24, mi: p.minute, s: p.second };
+};
+// Epoch ms of midnight starting the day that contains t in tz, moved by `add` days.
+const tlcMidnight = (t, tz, add = 0) => {
+  const p = tlcParts(t, tz), off = x => { const q = tlcParts(x, tz); return Date.UTC(q.y, q.mo - 1, q.d, q.h, q.mi, q.s) - Math.floor(x / 1000) * 1000; };
+  const g = Date.UTC(p.y, p.mo - 1, p.d + add);
+  let r = g - off(g); r = g - off(r);
+  return r;
+};
+// Editor options for `time_zone`: server and device first, then every IANA
+// zone the browser knows, alphabetically, labelled with its current UTC
+// offset ("America/Los Angeles (UTC−08:00)"; spaces so city names search).
+// Built once per editor session. `extra` keeps a configured zone the browser
+// does not list (e.g. an alias like US/Pacific) selectable.
+let tlcTzList = null;
+const tlcTzOptions = (server, extra) => {
+  if (!tlcTzList) {
+    let all = [];
+    try { all = Intl.supportedValuesOf('timeZone'); } catch (e) { /* older browser: typing a zone still works */ }
+    const now = Date.now(), lab = tz => {
+      let m = 0;
+      try { const p = tlcParts(now, tz); m = Math.round((Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi) - Math.floor(now / 60000) * 60000) / 60000); } catch (e) {}
+      const a = Math.abs(m);
+      return tz.replace(/_/g, ' ') + ' (UTC' + (m < 0 ? '−' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0') + ')';
+    };
+    tlcTzList = [...new Set(['UTC', ...all])].sort((a, b) => a === 'UTC' ? -1 : b === 'UTC' ? 1 : a.localeCompare(b)).map(tz => ({ value: tz, label: lab(tz) }));
+    tlcTzList.lab = lab;
+  }
+  const out = [{ value: 'server', label: 'Home Assistant server' + (server ? ' (' + server.replace(/_/g, ' ') + ')' : '') }, { value: 'local', label: 'Viewing device' }];
+  if (extra && extra !== 'server' && extra !== 'local' && tlcTzValid(extra) && !tlcTzList.some(o => o.value === extra)) out.push({ value: extra, label: tlcTzList.lab(extra) });
+  return out.concat(tlcTzList);
+};
+const tlcDayKey = (t, tz) => { const p = tlcParts(t, tz); return p.y * 10000 + p.mo * 100 + p.d; };
 const tlcEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const tlcFindWeather = hass => {
   const hit = Object.values((hass && hass.entities) || {}).find(r => r.platform === 'tempest' && r.entity_id.startsWith('weather.') && hass.states[r.entity_id]);
@@ -229,6 +279,11 @@ class TempestLightmapCard extends HTMLElement {
     this._cfg = Object.assign({}, c || {});
     this._title = this._cfg.title || 'Weather station';
     if (!this._fc) { this._fc = { hourly: [], daily: [] }; this._h = {}; this._rain = []; }
+    // Daily rain totals are split at midnight in the card's time zone, so a
+    // different zone needs them fetched again.
+    const tz = this._cfg.time_zone || 'server';
+    if (this._tzCfg !== undefined && this._tzCfg !== tz) { this._rain = []; this._rainStart = null; clearInterval(this._hi); this._hi = null; }
+    this._tzCfg = tz;
     this._dirty = true;
     // Keep forecasts/history across edits; _resolve only resets them when the
     // entities the card uses actually change.
@@ -338,7 +393,7 @@ class TempestLightmapCard extends HTMLElement {
       this._h = out;
     } catch (err) { this._h = {}; }
     if (e.rain) try {
-      const s0 = new Date(end); s0.setHours(0, 0, 0, 0); s0.setDate(s0.getDate() - 29);
+      const tz = this._tz(), s0 = new Date(tlcMidnight(end.getTime(), tz, -29));
       // Daily totals from hourly maxima of the rain-today sensor. The hour in
       // which the sensor resets (local midnight) still starts with the previous
       // day's total, so its max is that total; it is skipped. Rain that falls in
@@ -350,15 +405,16 @@ class TempestLightmapCard extends HTMLElement {
       // the day before's value; the last hour of D+1 wins if it is revised.
       const ids = [e.rain, e.rain_yesterday].filter(Boolean);
       const r2 = await h.callWS({ type: 'recorder/statistics_during_period', start_time: s0.toISOString(), end_time: end.toISOString(), statistic_ids: ids, period: 'hour', types: ['max'] });
-      const hours = (id, f) => (r2[id] || []).forEach(x => {
-        const d = new Date(typeof x.start === 'number' ? x.start : Date.parse(x.start));
-        if (d.getHours() === 0) return;
-        const t = d.getTime(); d.setHours(0, 0, 0, 0); f(d, t, x.max || 0);
+      // Hours and days are taken in the card's time zone (see tlcTz); `add`
+      // moves the day the hour is credited to (-1 = the day before).
+      const hours = (id, add, f) => (r2[id] || []).forEach(x => {
+        const t = typeof x.start === 'number' ? x.start : Date.parse(x.start);
+        if (tlcParts(t, tz).h === 0) return;
+        f(tlcMidnight(t, tz, add), t, x.max || 0);
       });
       const day = {}, fin = {}, u = this._u('rain'), uy = this._u('rain_yesterday');
-      hours(e.rain, (d, t, mx) => { const k = d.getTime(); day[k] = Math.max(day[k] || 0, this._toRain(mx, u)); });
-      if (e.rain_yesterday) hours(e.rain_yesterday, (d, t, mx) => {
-        d.setDate(d.getDate() - 1); const k = d.getTime();
+      hours(e.rain, 0, (k, t, mx) => { day[k] = Math.max(day[k] || 0, this._toRain(mx, u)); });
+      if (e.rain_yesterday) hours(e.rain_yesterday, -1, (k, t, mx) => {
         if (!fin[k] || t > fin[k][0]) fin[k] = [t, this._toRain(mx, uy)];
       });
       Object.keys(fin).forEach(k => { day[k] = fin[k][1]; });
@@ -408,6 +464,10 @@ class TempestLightmapCard extends HTMLElement {
     return id ? ` data-mi="${tlcEsc(id)}"` : '';
   }
   _f(k, d = 0) { const x = this._n(k); return x == null ? '—' : x.toFixed(d); }
+  // IANA zone for times and day boundaries (undefined = the device's zone).
+  _tz() { return tlcTz(this._cfg, this._hass); }
+  // Date/time text in the card's time zone.
+  _fmt(d, opt) { const tz = this._tz(); return new Date(d).toLocaleString([], tz ? Object.assign({}, opt, { timeZone: tz }) : opt); }
 
   _render() {
     const g = this.shadowRoot.getElementById('g');
@@ -462,8 +522,8 @@ class TempestLightmapCard extends HTMLElement {
     pg.children[1].classList.toggle('on', second);
   }
 
-  _time(d, opt) { return d.toLocaleTimeString([], opt || { hour: 'numeric', minute: '2-digit' }); }
-  _hr(d) { return d.toLocaleTimeString([], { hour: 'numeric' }).replace(/\s/g, '').toLowerCase(); }
+  _time(d, opt) { return this._fmt(d, opt || { hour: 'numeric', minute: '2-digit' }); }
+  _hr(d) { return this._fmt(d, { hour: 'numeric' }).replace(/\s/g, '').toLowerCase(); }
 
   _header(items) {
     const w = this._s('weather'), c = TLC_COND[w] || ['mdi:weather-partly-cloudy', tlcEsc(w) || '—', '#9A9890'];
@@ -525,10 +585,10 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     if (!D.length) body = `<div class="nd">Waiting for forecast…</div>`;
     else {
       const lo = Math.min(...D.map(d => d.templow != null ? d.templow : d.temperature)), hi = Math.max(...D.map(d => d.temperature)), rg = Math.max(1, hi - lo);
-      const today = new Date().toDateString();
+      const tz = this._tz(), today = tlcDayKey(Date.now(), tz);
       body = `<div class="d10">${D.map(d => {
         const dt = new Date(d.datetime), c = TLC_COND[d.condition] || TLC_COND.cloudy, l = d.templow != null ? d.templow : d.temperature, p = d.precipitation_probability || 0;
-        return `<div>${dt.toDateString() === today ? 'Today' : dt.toLocaleDateString([], { weekday: 'short' })}<ha-icon icon="${c[0]}" style="color:${c[2]}"></ha-icon><div class="hi">${Math.round(d.temperature)}°</div><div class="rng"><div style="top:${(hi - d.temperature) / rg * 54}px;bottom:${(l - lo) / rg * 54}px"></div></div><div>${Math.round(l)}°</div><div style="color:${p ? '#378ADD' : 'var(--secondary-text-color)'};margin-top:3px">${p}%</div></div>`;
+        return `<div>${tlcDayKey(dt.getTime(), tz) === today ? 'Today' : this._fmt(dt, { weekday: 'short' })}<ha-icon icon="${c[0]}" style="color:${c[2]}"></ha-icon><div class="hi">${Math.round(d.temperature)}°</div><div class="rng"><div style="top:${(hi - d.temperature) / rg * 54}px;bottom:${(l - lo) / rg * 54}px"></div></div><div>${Math.round(l)}°</div><div style="color:${p ? '#378ADD' : 'var(--secondary-text-color)'};margin-top:3px">${p}%</div></div>`;
       }).join('')}</div>`;
     }
     return `<div class="p s4"${this._mi('weather')}><div class="h"><b>10-day forecast</b><span>high · low · rain</span></div>${body}</div>`;
@@ -641,8 +701,10 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     i = Math.max(0, Math.min(d.n - 1, i));
     const rows = d.s.map(x => x.v[i] == null ? '' : `<div><i style="background:${x.c}"></i>${tlcEsc(x.l)} ${x.v[i].toFixed(x.d)}${tlcEsc(x.u)}</div>`).join('');
     if (!rows) { tip.style.display = gd.style.display = 'none'; return; }
-    const t = new Date(d.t0 + i * d.dt);
-    tip.innerHTML = `<b>${d.bar ? t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : t.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</b>${rows}`;
+    // Rain bars start at midnight; label them from midday so a 23- or 25-hour
+    // (DST) day cannot shift the date shown.
+    const t = d.t0 + i * d.dt + (d.bar ? 432e5 : 0);
+    tip.innerHTML = `<b>${d.bar ? this._fmt(t, { weekday: 'short', month: 'short', day: 'numeric' }) : this._fmt(t, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</b>${rows}`;
     const vxi = d.bar ? 40 + (i + 0.5) * d.bw : 40 + i * 554 / (d.n - 1), px = sb.left - wb.left + vxi * k;
     Object.assign(gd.style, { display: 'block', left: px + 'px', top: (sb.top - wb.top + 10 * k) + 'px', height: (112 * k) + 'px' });
     tip.style.display = 'block';
@@ -701,8 +763,8 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     const today = this._rainNow('rain'); if (today != null && !isNaN(today)) v[days - 1] = today;
     // Yesterday's final total, once the sensor has rolled over today (its
     // statistics for this morning may not be compiled yet).
-    const ys = this._st('rain_yesterday'), y = this._rainNow('rain_yesterday'), mid = new Date(); mid.setHours(0, 0, 0, 0);
-    if (ys && y != null && !isNaN(y) && Date.parse(ys.last_changed) >= mid.getTime()) v[days - 2] = y;
+    const ys = this._st('rain_yesterday'), y = this._rainNow('rain_yesterday'), mid = tlcMidnight(Date.now(), this._tz());
+    if (ys && y != null && !isNaN(y) && Date.parse(ys.last_changed) >= mid) v[days - 2] = y;
     return v;
   }
 
@@ -715,7 +777,7 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
       const mx = Math.max(this._rainIn() ? 0.25 : 5, ...v), total = v.reduce((a, b) => a + b, 0), bw = 554 / days;
       let s = `<line x1="40" x2="594" y1="122" y2="122" stroke="var(--divider-color)"/><text x="34" y="16" text-anchor="end" style="font-size:10px;fill:var(--secondary-text-color)">${mx.toFixed(this._rd())}</text><text x="34" y="125" text-anchor="end" style="font-size:10px;fill:var(--secondary-text-color)">0</text>`;
       v.forEach((x, i) => { const hgt = x > 0 ? Math.max(3, x / mx * 110) : 3; s += `<rect x="${(40 + i * bw + 1.5).toFixed(1)}" y="${122 - hgt}" width="${(bw - 3).toFixed(1)}" height="${hgt}" rx="2" fill="${x > 0 ? '#378ADD' : 'var(--off)'}"/>`; });
-      [0, 10, 20, 29].forEach(i => { const d = new Date(start + i * 864e5); s += `<text x="${40 + i * bw + bw / 2}" y="146" text-anchor="middle" style="font-size:10px;fill:var(--secondary-text-color)">${i === 29 ? 'today' : d.toLocaleDateString([], { month: 'short', day: 'numeric' })}</text>`; });
+      [0, 10, 20, 29].forEach(i => { const d = start + i * 864e5 + 432e5; s += `<text x="${40 + i * bw + bw / 2}" y="146" text-anchor="middle" style="font-size:10px;fill:var(--secondary-text-color)">${i === 29 ? 'today' : this._fmt(d, { month: 'short', day: 'numeric' })}</text>`; });
       const tt = { bar: 1, bw, t0: start, dt: 864e5, n: days, s: [{ l: 'rain', u: ' ' + this._ru(), d: this._rd(), c: '#378ADD', v }] };
       body = `<div class="ch" data-tt="${tlcEsc(JSON.stringify(tt))}"><svg viewBox="0 0 600 150" width="100%">${s}</svg></div>`;
       this._rainTotal = total;
@@ -768,7 +830,7 @@ const TLC_SCALE_FIELDS = [
 // Flat ha-form data <-> card config. Keys equal to defaults are left out of
 // the config so the saved YAML stays minimal.
 const tlcToForm = cfg => {
-  const c = cfg || {}, d = { title: c.title || '', weather: c.weather || '', direction_lean: c.direction_lean || 'faded' };
+  const c = cfg || {}, d = { title: c.title || '', weather: c.weather || '', direction_lean: c.direction_lean || 'faded', time_zone: c.time_zone || 'server' };
   TLC_SCALE_FIELDS.forEach(([k, , f]) => f.forEach(x => { const v = (c[k] || {})[x]; if (v != null) d[k + '__' + x] = v; }));
   Object.keys(TLC_ENTITY_LABELS).forEach(k => { d['inc__' + k] = !(c.exclude || []).includes(k); d['ent__' + k] = (c.entities || {})[k] || ''; });
   return d;
@@ -777,6 +839,8 @@ const tlcFromForm = (cfg, d) => {
   const c = Object.assign({}, cfg);
   ['title', 'weather'].forEach(k => { if (d[k]) c[k] = d[k]; else delete c[k]; });
   if (d.direction_lean && d.direction_lean !== 'faded') c.direction_lean = d.direction_lean; else delete c.direction_lean;
+  const tz = typeof d.time_zone === 'string' ? d.time_zone.trim() : '';
+  if (tz && tz !== 'server') c.time_zone = tz; else delete c.time_zone;
   TLC_SCALE_FIELDS.forEach(([k, , f]) => {
     const o = {}; f.forEach(x => { const v = d[k + '__' + x]; if (v !== undefined && v !== null && v !== '' && !isNaN(Number(v))) o[x] = Number(v); });
     if (Object.keys(o).length) c[k] = o; else delete c[k];
@@ -854,7 +918,10 @@ class TempestLightmapCardEditor extends HTMLElement {
     const num = { number: { mode: 'box', step: 'any' } };
     return {
       general: [{ name: 'title', selector: { text: {} } }, { name: 'weather', selector: { entity: { domain: 'weather' } } },
-        { name: 'direction_lean', selector: { select: { mode: 'dropdown', options: [{ value: 'faded', label: 'Faded orange' }, { value: 'grey', label: 'Warm grey' }, { value: 'amber', label: 'Dark amber' }] } } }],
+        { name: 'direction_lean', selector: { select: { mode: 'dropdown', options: [{ value: 'faded', label: 'Faded orange' }, { value: 'grey', label: 'Warm grey' }, { value: 'amber', label: 'Dark amber' }] } } },
+        // custom_value makes HA render a searchable picker (kept in this
+        // order) and still accepts a zone typed in that isn't listed.
+        { name: 'time_zone', selector: { select: { mode: 'dropdown', custom_value: true, options: tlcTzOptions(this._hass && this._hass.config && this._hass.config.time_zone, this._cfg.time_zone) } } }],
       // One plain form per group: several same-named expandables in one ha-form render nothing.
       scales: TLC_SCALE_FIELDS.map(([k, , f]) => [{ type: 'grid', name: k, flatten: true, schema: f.map(x => ({ name: k + '__' + x, selector: num })) }]),
       entities: Object.keys(TLC_ENTITY_LABELS).map(k => ({ type: 'grid', name: 'row__' + k, flatten: true, schema: [
@@ -890,6 +957,7 @@ class TempestLightmapCardEditor extends HTMLElement {
     if (n === 'title') return 'Title';
     if (n === 'weather') return 'Weather entity';
     if (n === 'direction_lean') return 'Wind direction: second bar colour';
+    if (n === 'time_zone') return 'Time zone';
     if (n.startsWith('inc__')) return 'Show ' + TLC_ENTITY_LABELS[n.slice(5)];
     if (n.startsWith('ent__')) return TLC_ENTITY_LABELS[n.slice(5)] + ' entity';
     const f = this._field(n);
@@ -902,6 +970,11 @@ class TempestLightmapCardEditor extends HTMLElement {
     const n = (s && s.name) || '', r = this._resolved() || {};
     if (n === 'title') return 'Text on the side tab. Default: Weather station';
     if (n === 'direction_lean') return 'The bar the wind leans toward, when it is between two points. Default: Faded orange';
+    if (n === 'time_zone') {
+      const tz = this._cfg.time_zone, srv = this._hass && this._hass.config && this._hass.config.time_zone;
+      const bad = tz && tz !== 'server' && tz !== 'local' && !tlcTzValid(tz) ? 'Unknown zone; using the server zone. ' : '';
+      return bad + 'Times, dates and where days start (for daily rain). Type to search by zone or city. Default: Home Assistant server' + (srv ? ' (' + srv + ')' : '');
+    }
     if (n === 'weather') return r.weather ? 'Blank = auto: ' + r.weather : 'No Tempest weather entity found; pick one';
     if (n.startsWith('ent__')) { const a = r[n.slice(5)]; return a ? 'Blank = auto: ' + a : 'Not found automatically'; }
     if (n.startsWith('inc__')) return '';
