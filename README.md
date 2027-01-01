@@ -45,7 +45,7 @@ charts, 30 days of daily rainfall and a temperature bar.
 
 ### Home Assistant Marketplace (Recommended)
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=trevnologies&repository=ha-tempest-lightmap-card&category=plugin)
+[![Open your Home Assistant instance and open this repository in the Home Assistant Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=trevnologies&repository=ha-tempest-lightmap-card&category=plugin)
 
 1. Click the badge above. It opens your Home Assistant instance directly to
    this repository in the Marketplace (requires
