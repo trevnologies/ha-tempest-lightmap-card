@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1
+
+### Fixed
+- *Next 12 hours* labelled the first forecast hour "now", but Tempest's hourly forecast starts at the next whole hour, so at 5:37 pm the 6 pm forecast showed as "now" and the chart seemed to skip 6 pm. The first column is now a live reading (the station's current temperature and condition, with no rain-chance bar), followed by the next 11 forecast hours.
+
 ## 1.4.0
 
 ### Added

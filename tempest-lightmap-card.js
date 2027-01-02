@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.4.0';
+const TLC_VERSION = '1.4.1';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -547,9 +547,27 @@ class TempestLightmapCard extends HTMLElement {
 ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<div></div>'}</div>`;
   }
 
+  // Live reading for the "now" column of the hourly chart: the station's
+  // current temperature and condition, in the forecast's temperature unit.
+  // Returns null when there is no current temperature.
+  _nowPoint() {
+    const we = this._st('weather'), wa = (we && we.attributes) || {};
+    let t = this._n('temp'), su = this._u('temp');
+    if (t == null && wa.temperature != null && !isNaN(+wa.temperature)) { t = +wa.temperature; su = wa.temperature_unit; }
+    if (t == null) return null;
+    const wu = wa.temperature_unit, F = u => /F/.test(u || ''), C = u => /C/.test(u || '');
+    if (su && wu && F(su) && C(wu)) t = (t - 32) * 5 / 9;
+    else if (su && wu && C(su) && F(wu)) t = t * 9 / 5 + 32;
+    return { temperature: t, condition: this._s('weather'), now: true };
+  }
+
   _next12() {
-    const now = Date.now() - 3600e3;
-    const H = (this._fc.hourly || []).filter(f => Date.parse(f.datetime) >= now).slice(0, 12);
+    // Tempest's hourly forecast starts at the next whole hour, so the first
+    // column is a live "now" point and the forecast fills the other 11. A
+    // forecast entry for the hour already under way is left out in its favour.
+    const now = Date.now(), np = this._nowPoint();
+    const F = (this._fc.hourly || []).filter(f => Date.parse(f.datetime) > (np ? now : now - 3600e3)).slice(0, np ? 11 : 12);
+    const H = F.length ? (np ? [np, ...F] : F) : [];
     let body;
     if (!H.length) body = `<div class="nd">Waiting for forecast…</div>`;
     else {
@@ -565,11 +583,13 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
       H.forEach((f, i) => {
         const p = f.precipitation_probability || 0, bh = Math.max(3, p / 100 * 24);
         s += `<circle cx="${x(i)}" cy="${y(f.temperature)}" r="3.5" fill="#D85A30"/><text x="${x(i)}" y="${y(f.temperature) - 9}" text-anchor="middle" style="font-size:12px;fill:var(--primary-text-color)">${Math.round(f.temperature)}°</text>`;
-        if (maxP) {
+        // No rain-chance bar for the live column: Tempest gives no chance for
+        // the current hour.
+        if (maxP && !f.now) {
           s += `<rect x="${x(i) - 11}" y="${136 - bh}" width="22" height="${bh}" rx="3" fill="${p ? '#378ADD' : 'var(--off)'}"/>`;
           if (p) s += `<text x="${x(i)}" y="${136 - bh - 4}" text-anchor="middle" style="font-size:10px;fill:#378ADD">${p}%</text>`;
         }
-        s += `<text x="${x(i)}" y="${lblY}" text-anchor="middle" style="font-size:11px;fill:var(--secondary-text-color)">${i === 0 ? 'now' : this._hr(new Date(f.datetime))}</text>`;
+        s += `<text x="${x(i)}" y="${lblY}" text-anchor="middle" style="font-size:11px;fill:var(--secondary-text-color)">${f.now ? 'now' : this._hr(new Date(f.datetime))}</text>`;
       });
       // On narrow cards the chart is drawn wider than the card (see .hs.m in the
       // CSS) so about six hours show at a time; swipe snaps to the two halves.
