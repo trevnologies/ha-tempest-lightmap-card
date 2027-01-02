@@ -1,4 +1,4 @@
-const TLC_VERSION = '1.4.1';
+const TLC_VERSION = '1.4.2';
 // Development builds use 'tempest-lightmap-card-dev' / '(dev)' so they can run
 // beside an installed release; CI refuses a -dev tag on main.
 const TLC_TAG = 'tempest-lightmap-card';
@@ -558,7 +558,12 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
     const wu = wa.temperature_unit, F = u => /F/.test(u || ''), C = u => /C/.test(u || '');
     if (su && wu && F(su) && C(wu)) t = (t - 32) * 5 / 9;
     else if (su && wu && C(su) && F(wu)) t = t * 9 / 5 + 32;
-    return { temperature: t, condition: this._s('weather'), now: true };
+    // Tempest has no rain chance for the current hour, so the live column
+    // shows whether it is raining: the card's raining / precipitation sensors
+    // when set (as elsewhere on the card), else the weather condition.
+    const w = this._s('weather');
+    const raining = this._e.raining || this._e.rate ? this._isRaining() : ['rainy', 'pouring', 'lightning-rainy'].includes(w);
+    return { temperature: t, condition: w, now: true, raining };
   }
 
   _next12() {
@@ -578,14 +583,18 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
       H.forEach((f, i) => { const c = TLC_COND[f.condition] || TLC_COND.cloudy; s += `<circle cx="${x(i)}" cy="13" r="7" fill="${c[2]}"/>`; });
       const pts = H.map((f, i) => `${x(i).toFixed(1)},${y(f.temperature).toFixed(1)}`).join(' ');
       s += `<polygon points="${x(0)},100 ${pts} ${x(n - 1)},100" fill="#D85A30" opacity=".1"/><polyline points="${pts}" fill="none" stroke="#D85A30" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
-      const maxP = Math.max(...H.map(f => f.precipitation_probability || 0));
-      const lblY = maxP ? 156 : 120, vbH = maxP ? 162 : 126;
+      const maxP = Math.max(...H.map(f => f.precipitation_probability || 0)), wet = H.some(f => f.now && f.raining);
+      const bars = maxP || wet, lblY = bars ? 156 : 120, vbH = bars ? 162 : 126;
       H.forEach((f, i) => {
         const p = f.precipitation_probability || 0, bh = Math.max(3, p / 100 * 24);
         s += `<circle cx="${x(i)}" cy="${y(f.temperature)}" r="3.5" fill="#D85A30"/><text x="${x(i)}" y="${y(f.temperature) - 9}" text-anchor="middle" style="font-size:12px;fill:var(--primary-text-color)">${Math.round(f.temperature)}°</text>`;
-        // No rain-chance bar for the live column: Tempest gives no chance for
-        // the current hour.
-        if (maxP && !f.now) {
+        // The live column has no rain chance (see _nowPoint): a full bar
+        // labelled "raining" while it rains, else a stub labelled "dry".
+        if (bars && f.now) {
+          s += f.raining
+            ? `<rect x="${x(i) - 11}" y="112" width="22" height="24" rx="3" fill="#378ADD"/><text x="${x(i)}" y="108" text-anchor="middle" style="font-size:10px;fill:#378ADD">raining</text>`
+            : `<rect x="${x(i) - 11}" y="133" width="22" height="3" rx="3" fill="var(--off)"/><text x="${x(i)}" y="129" text-anchor="middle" style="font-size:10px;fill:var(--secondary-text-color)">dry</text>`;
+        } else if (bars) {
           s += `<rect x="${x(i) - 11}" y="${136 - bh}" width="22" height="${bh}" rx="3" fill="${p ? '#378ADD' : 'var(--off)'}"/>`;
           if (p) s += `<text x="${x(i)}" y="${136 - bh - 4}" text-anchor="middle" style="font-size:10px;fill:#378ADD">${p}%</text>`;
         }
@@ -594,7 +603,7 @@ ${items.length ? `<div class="qs">${items.map(i => Q[i]()).join('')}</div>` : '<
       // On narrow cards the chart is drawn wider than the card (see .hs.m in the
       // CSS) so about six hours show at a time; swipe snaps to the two halves.
       const m = n > 6;
-      body = `<div class="hs${m ? ' m' : ''}"><div class="hi"><svg viewBox="0 0 ${W} ${vbH}" width="100%">${s}</svg>${m ? '<i class="sp a"></i><i class="sp b"></i>' : ''}</div></div>${m ? '<div class="pg"><i class="on"></i><i></i></div>' : ''}<div class="leg"><span><i style="background:#EF9F27"></i>sun</span><span><i style="background:#7F77DD"></i>clear night</span><span><i style="background:#9A9890"></i>cloud</span><span><i style="background:#378ADD"></i>rain</span><span><i style="background:#E24B4A"></i>storm</span><span>${maxP ? 'bars = rain chance' : 'no rain expected'}</span></div>`;
+      body = `<div class="hs${m ? ' m' : ''}"><div class="hi"><svg viewBox="0 0 ${W} ${vbH}" width="100%">${s}</svg>${m ? '<i class="sp a"></i><i class="sp b"></i>' : ''}</div></div>${m ? '<div class="pg"><i class="on"></i><i></i></div>' : ''}<div class="leg"><span><i style="background:#EF9F27"></i>sun</span><span><i style="background:#7F77DD"></i>clear night</span><span><i style="background:#9A9890"></i>cloud</span><span><i style="background:#378ADD"></i>rain</span><span><i style="background:#E24B4A"></i>storm</span><span>${maxP ? 'bars = rain chance' : wet ? 'raining now' : 'no rain expected'}</span></div>`;
     }
     return `<div class="p s8"${this._mi('weather')}><div class="h"><b>Next 12 hours</b><span>forecast</span></div>${body}</div>`;
   }
