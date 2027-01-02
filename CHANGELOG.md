@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.2
+
+### Changed
+- The "now" column in *Next 12 hours* shows whether it is raining instead of leaving the rain row empty: a full bar labelled **raining** while it rains, or a short bar labelled **dry**. Tempest has no rain chance for the current hour. It uses the card's raining or precipitation intensity sensor when set (as elsewhere on the card), otherwise the weather condition.
+
 ## 1.4.1
 
 ### Fixed
